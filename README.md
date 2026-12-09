@@ -28,7 +28,7 @@ don't need niixaOS to use it.
 - A Linux PC with a recent AMD or NVIDIA graphics card
 - Your own copy of the game's Xbox Series files
 
-This project doesn't include any game files or larp itself.
+This project doesn't include any game files.
 
 ## Get started
 
