@@ -26,7 +26,6 @@ don't need niixaOS to use it.
 ## What you need
 
 - A Linux PC with a recent AMD or NVIDIA graphics card
-- The larp Linux release zip
 - Your own copy of the game's Xbox Series files
 
 This project doesn't include any game files or larp itself.
