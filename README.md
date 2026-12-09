@@ -9,7 +9,7 @@ Wine prefix, fetching the right DLLs and typing long commands into a terminal.
 niiXbox Launcher does all of that for you. Point it at your game folder, click
 **Set up** once, and from then on it's just **Play**.
 
-![niiXbox Launcher](screens/1.png)
+![niiXbox Launcher](screens/niixbox.png)
 
 ## What it does for you
 
