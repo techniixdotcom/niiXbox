@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=niiXbox Launcher
+GenericName=Xbox Series title launcher
+Comment=Set up and play your Xbox Series game with larp and Proton
+Exec=larp-launcher
+Icon=org.niixa.Larp
+Terminal=false
+Categories=Game;
+Keywords=larp;proton;xbox;game;
+StartupWMClass=org.niixa.Larp

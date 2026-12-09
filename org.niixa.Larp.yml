@@ -1,0 +1,142 @@
+# niiXbox Launcher - larp (Xbox Series title layer) + Proton, packaged as a Flatpak
+# with a GTK 4 launcher in niixaOS's look. Built by build-flatpak.sh, which
+# unpacks your larp zip next to this file as larp-src/.
+#
+# Modeled on Flathub's Lutris and Heroic manifests (umu, pressure-vessel and
+# the 32-bit extensions are set up the same way).
+id: org.niixa.Larp
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: larp-launcher
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  # GPU, controllers (DualSense/DualShock over HID), uinput
+  - --device=all
+  - --allow=multiarch
+  - --allow=devel
+  # pressure-vessel (Proton's Steam Linux Runtime container)
+  - --allow=per-app-dev-shm
+  - --env=XDG_DATA_DIRS=/app/share:/usr/lib/extensions/vulkan/share:/usr/share:/usr/share/runtime/share:/run/host/user-share:/run/host/share:/usr/lib/pressure-vessel/overrides/share
+  # umu keeps the Steam Linux Runtime in ~/.local/share/umu (shared with Lutris/Heroic)
+  - --filesystem=xdg-data/umu:create
+  # Your game files can live anywhere: home, other drives
+  - --filesystem=home
+  - --filesystem=/run/media
+  - --filesystem=/mnt
+  - --filesystem=/media
+  # niixaOS's own look.css, read live from the system when it is there
+  - --filesystem=host-os:ro
+  - --filesystem=xdg-config/MangoHud:ro
+  # Wine enumerates drives through UDisks2
+  - --system-talk-name=org.freedesktop.UDisks2
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --env=PROTON_DEBUG_DIR=/var/tmp
+
+add-extensions:
+  org.freedesktop.Platform.Compat.i386:
+    directory: lib/i386-linux-gnu
+    version: '26.08'
+
+  org.freedesktop.Platform.GL32:
+    directory: lib/i386-linux-gnu/GL
+    version: '1.4'
+    versions: 26.08;1.4
+    subdirectories: true
+    no-autodownload: true
+    autodelete: false
+    add-ld-path: lib
+    merge-dirs: vulkan/icd.d;glvnd/egl_vendor.d;OpenCL/vendors;lib/dri;lib/d3d;vulkan/explicit_layer.d;vulkan/implicit_layer.d
+    download-if: active-gl-driver
+    enable-if: active-gl-driver
+    autoprune-unless: active-gl-driver
+
+cleanup:
+  - '*.a'
+  - '*.la'
+  - /share/man
+  - /share/doc
+
+modules:
+  # Mount points for the 32-bit extensions, and their libraries on the linker path
+  - name: app-environment
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 ld.so.conf -t /app/etc/
+      - mkdir -p /app/lib/i386-linux-gnu/GL
+    sources:
+      - type: inline
+        dest-filename: ld.so.conf
+        contents: |
+          /app/lib/i386-linux-gnu
+
+  # cabextract: unpacks Microsoft's d3dcompiler_47.dll from the Windows SDK cab
+  # (same source as Flathub's Heroic)
+  - name: cabextract
+    buildsystem: simple
+    subdir: cabextract
+    build-commands:
+      - autoreconf -I /usr/share/gettext/m4 || true
+      - aclocal -I /usr/share/gettext/m4
+      - automake --add-missing
+      - autoreconf -I /usr/share/gettext/m4
+      - ./configure --prefix=$FLATPAK_DEST
+      - make -j $FLATPAK_BUILDER_N_JOBS
+      - make install
+    sources:
+      - type: git
+        url: https://github.com/kyz/libmspack.git
+        tag: v1.12
+        commit: 3434c093c6d5b4ab0c95ad1247e7449271bd03d3
+
+  # umu-run: starts Proton outside Steam, in the Steam Linux Runtime
+  - name: umu-launcher
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 umu/umu-run /app/share/umu/umu-run
+      - install -Dm755 umu-run.sh /app/bin/umu-run
+    sources:
+      - type: archive
+        url: https://github.com/Open-Wine-Components/umu-launcher/releases/download/1.4.4/umu-launcher-1.4.4-zipapp.tar
+        sha256: eb590691841f7fad3fc3ad8fd5db4ccb87849fe7948e62b28ece7a4ee48cc851
+        strip-components: 0
+      - type: inline
+        dest-filename: umu-run.sh
+        contents: |
+          #!/bin/sh
+          exec python3 /app/share/umu/umu-run "$@"
+
+  # larp itself: the prebuilt release package (copied to your data folder on
+  # first start, because Proton's container can't see /app)
+  - name: larp
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/lib/larp
+      - cp -a . /app/lib/larp/
+      - chmod 755 /app/lib/larp/linux/*.sh
+    sources:
+      - type: dir
+        path: larp-src
+
+  # The launcher window
+  - name: larp-launcher
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 larp-launcher.py /app/bin/larp-launcher
+      - install -Dm644 look.css /app/share/larp-launcher/look.css
+      - install -Dm644 org.niixa.Larp.desktop -t /app/share/applications/
+      - install -Dm644 org.niixa.Larp.svg -t /app/share/icons/hicolor/scalable/apps/
+    sources:
+      - type: file
+        path: src/larp-launcher.py
+      - type: file
+        path: data/look.css
+      - type: file
+        path: data/org.niixa.Larp.desktop
+      - type: file
+        path: data/org.niixa.Larp.svg

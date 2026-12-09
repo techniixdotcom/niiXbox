@@ -1,0 +1,14 @@
+# larp itself is not part of this repository (see README: "Get larp")
+larp*.zip
+larp-src/
+.larp-unpack/
+
+# Build output
+build-dir/
+repo/
+.flatpak-builder/
+*.flatpak
+
+# Python
+__pycache__/
+*.pyc

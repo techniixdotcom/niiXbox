@@ -1,0 +1,175 @@
+/* niixaOS's look - one stylesheet for niixaOS's own windows (the installer,
+ * niixaOS Settings), in the colours, corners and spacing of the desktop
+ * (niix-theme, the colour scheme, the taskbar's glass), so they read as one product.
+ *
+ *   colours   the desktop's palette: Windows Modern Dark's greys, as the
+ *             colour scheme, the taskbar's glass and GTK apps (niix-theme);
+ *             the accent is the colour
+ *             preset the ISO was built with (build/look, build/apply-look.py)
+ *   corners   as libadwaita's apps: 9 px controls, 12 px cards
+ *             and lists, 15 px windows, menus and popovers
+ *   spacing   steps of 6 px: 6, 12, 18, 24
+ *
+ * A window takes this look with the CSS class "niix"; anything an app adds
+ * after it (its own provider, later) wins.
+ */
+
+@define-color niix_bg #0c0c0e;            /* windows */
+@define-color niix_bg_deep #08080a;       /* header and bottom bars, sidebars */
+@define-color niix_surface #18181b;       /* cards, lists */
+@define-color niix_raised #222226;        /* buttons, fields */
+@define-color niix_border #2e2e33;
+@define-color niix_text #ffffff;
+@define-color niix_text_dim #9f9f9f;
+@define-color niix_text_off #6f6f6f;
+@define-color niix_accent #ff0a6c;        /* edges, focus, what is on */
+@define-color niix_accent_text #ff4d94;   /* the accent as text on the dark */
+@define-color niix_button #e6005c;        /* the main button: white on it reads at 4.5:1 or more */
+@define-color niix_button_hover #d40055;
+@define-color niix_button_active #cc0052;
+@define-color niix_warning #ffcf70;
+@define-color niix_error #ff7a8a;
+
+/* -- Window, text */
+/* The window: the desktop's glass (your transparency from niixaOS Settings), one
+   even layer - bars and sidebars add none of their own */
+window.niix { background-color: var(--window-bg-color, @niix_bg); color: @niix_text; }
+window.niix scrolledwindow > viewport { background-color: transparent; color: @niix_text; }
+window.niix label { color: @niix_text; }
+window.niix .dim, window.niix .dim label, window.niix .dim-label { color: @niix_text_dim; opacity: 1; }
+window.niix .warning, window.niix .hint { color: @niix_warning; }
+window.niix .error { color: @niix_error; }
+window.niix .heading, window.niix .headline { font-weight: 700; }
+window.niix .page-title { font-size: 20pt; font-weight: 800; }
+window.niix .accent { color: @niix_accent_text; }
+
+/* -- Bars */
+window.niix headerbar {
+    background-color: transparent; background-image: none; color: @niix_text;
+    border-bottom: 1px solid alpha(@niix_accent, 0.20); box-shadow: none;
+}
+window.niix headerbar windowcontrols button { color: @niix_text; }
+window.niix .bar-bottom { background-color: transparent; border-top: 1px solid alpha(@niix_accent, 0.20); }
+
+/* -- Cards: groups of settings, panels */
+window.niix .card, window.niix .niix-group {
+    background-color: @niix_surface; border-radius: 12px; border: 1px solid alpha(white, 0.05);
+}
+window.niix .card { padding: 12px 18px; }
+window.niix .niix-group { padding: 0 18px; }
+window.niix .niix-group > separator { background-color: alpha(white, 0.06); min-height: 1px; }
+
+/* -- Buttons */
+window.niix button {
+    background-color: @niix_raised; background-image: none; color: @niix_text;
+    border: none; border-radius: 9px; box-shadow: none; padding: 6px 18px; min-height: 24px;
+}
+window.niix button label { color: @niix_text; }
+window.niix button:hover { background-color: alpha(@niix_accent, 0.22); }
+window.niix button:active, window.niix button:checked { background-color: alpha(@niix_accent, 0.40); }
+window.niix button:focus-visible { outline: 2px solid @niix_accent; outline-offset: 1px; }
+window.niix button:disabled { background-color: alpha(@niix_raised, 0.6); }
+window.niix button:disabled label { color: @niix_text_off; }
+window.niix button.flat, window.niix headerbar button { background-color: transparent; }
+window.niix button.flat:hover, window.niix headerbar button:hover { background-color: alpha(@niix_accent, 0.22); }
+window.niix button.primary, window.niix button.suggested-action { background-color: @niix_button; }
+window.niix button.primary:hover, window.niix button.suggested-action:hover { background-color: @niix_button_hover; }
+window.niix button.primary:active, window.niix button.suggested-action:active { background-color: @niix_button_active; }
+window.niix button.primary label, window.niix button.suggested-action label { color: white; font-weight: 700; }
+/* Waiting, not missing: still clearly a button. */
+window.niix button.primary:disabled, window.niix button.suggested-action:disabled {
+    background-color: #454545; box-shadow: inset 0 0 0 1px #555555;
+}
+window.niix button.primary:disabled label, window.niix button.suggested-action:disabled label { color: #b8b8c0; }
+
+/* -- Fields */
+window.niix entry, window.niix spinbutton, window.niix dropdown > button {
+    background-color: @niix_raised; background-image: none; color: @niix_text;
+    border: 1px solid @niix_border; border-radius: 9px; box-shadow: none; outline: none; min-height: 34px;
+}
+window.niix entry { padding: 0 12px; }
+window.niix entry:focus-within, window.niix spinbutton:focus-within {
+    border-color: @niix_accent; box-shadow: 0 0 0 3px alpha(@niix_accent, 0.18);
+}
+window.niix entry text { color: @niix_text; caret-color: @niix_text; }
+window.niix entry text placeholder { color: @niix_text_off; }
+window.niix entry text selection { background-color: alpha(@niix_accent, 0.40); color: white; }
+window.niix entry button { padding: 0; min-height: 0; background-color: transparent; }
+
+/* -- Lists */
+window.niix list { background-color: @niix_surface; color: @niix_text; }
+window.niix list > row { padding: 10px 12px; }
+window.niix list > row:hover { background-color: alpha(@niix_accent, 0.16); }
+/* The chosen row: a tint and an accent bar, as the selected place in a sidebar. */
+window.niix list > row:selected, window.niix list > row:selected:hover {
+    background-color: alpha(@niix_accent, 0.18); box-shadow: inset 3px 0 0 @niix_accent;
+}
+window.niix list > row:selected label { color: white; }
+window.niix scrolledwindow.framed { border: 1px solid alpha(white, 0.06); border-radius: 12px; }
+window.niix scrolledwindow.framed > viewport, window.niix scrolledwindow.framed list { border-radius: 12px; }
+window.niix stacksidebar, window.niix stacksidebar list { background-color: transparent; }
+window.niix stacksidebar list > row { padding: 10px 18px; border-radius: 9px; margin: 2px 6px; }
+/* The selected place: a light tint and an accent bar - the accent marks, it doesn't fill. */
+window.niix stacksidebar list > row:hover { background-color: alpha(white, 0.05); }
+window.niix stacksidebar list > row:selected, window.niix stacksidebar list > row:selected:hover {
+    background-color: alpha(@niix_accent, 0.12); box-shadow: inset 3px 0 0 @niix_accent;
+}
+
+/* -- Switches, checks, radios: the accent when on */
+window.niix switch { background-color: @niix_border; border: none; border-radius: 14px; }
+window.niix switch:checked { background-color: @niix_accent; }
+window.niix switch slider { background-color: @niix_text; border-radius: 50%; box-shadow: none; border: none; }
+window.niix checkbutton { padding: 6px 0; }
+window.niix check, window.niix radio {
+    background-color: @niix_raised; background-image: none; box-shadow: none;
+    border: 1px solid #707078; color: @niix_bg;
+}
+window.niix check:checked, window.niix radio:checked { background-color: @niix_accent; border-color: @niix_accent; color: white; }
+window.niix checkbutton:disabled label { color: @niix_text_off; }
+
+/* -- Menus and popovers: the desktop's glass with the accent edge */
+window.niix popover > contents {
+    background-color: #16161c; border: 1px solid alpha(@niix_accent, 0.35); border-radius: 15px;
+}
+window.niix popover modelbutton:hover, window.niix popover row:hover { background-color: alpha(@niix_accent, 0.22); }
+
+/* -- Other */
+window.niix expander title label, window.niix expander title arrow { color: @niix_text_dim; }
+window.niix progressbar trough { background-color: @niix_raised; border-radius: 9px; }
+window.niix progressbar progress { background-color: @niix_accent; background-image: none; border-radius: 9px; }
+window.niix separator { background: none; background-color: alpha(white, 0.06); min-width: 1px; min-height: 1px; }
+
+/* -- Sliders (volume, brightness, pointer speed) */
+window.niix scale trough { background-color: alpha(white, 0.14); min-height: 4px; border-radius: 2px; }
+window.niix scale highlight { background-color: @niix_accent; border-radius: 2px; }
+window.niix scale slider { background-color: white; min-width: 16px; min-height: 16px; border-radius: 999px; box-shadow: 0 0 0 3px alpha(@niix_accent, 0.35); }
+
+/* -- Glass: niixaOS's windows are the same see-through dark glass as the
+ * taskbar, dock, menus and quick settings (rgba(12, 12, 14, 0.92), blurred
+ * behind by GNOME's Blur my Shell), with the same faint white edges and the pink. */
+window.niix, window.niix.csd, window.niix scrolledwindow > viewport, window.niix stack, window.niix list,
+window.niix .navigation-sidebar {
+    background-color: rgba(12, 12, 14, 0.92);
+}
+window.niix scrolledwindow > viewport, window.niix stack, window.niix list, window.niix .navigation-sidebar {
+    background-color: transparent;
+}
+window.niix.csd { border-radius: 12px; box-shadow: 0 0 0 1px alpha(@niix_accent, 0.30), 0 10px 34px rgba(0, 0, 0, 0.45); }
+window.niix headerbar, window.niix .bar-bottom { background-color: rgba(0, 0, 0, 0.18); }
+window.niix .card, window.niix .niix-group { background-color: alpha(white, 0.05); border: 1px solid alpha(white, 0.07); }
+window.niix button { background-color: alpha(white, 0.08); }
+window.niix entry, window.niix dropdown > button, window.niix spinbutton { background-color: alpha(white, 0.07); }
+window.niix .navigation-sidebar > row { border-radius: 8px; margin: 2px 6px; }
+window.niix .navigation-sidebar > row:hover { background-color: alpha(white, 0.06); }
+window.niix .navigation-sidebar > row:selected { background-color: alpha(@niix_accent, 0.22); box-shadow: inset 3px 0 0 @niix_accent; }
+window.niix separator { background-color: alpha(white, 0.07); }
+popover > contents, popover.menu > contents {
+    background-color: rgba(12, 12, 14, 0.92); border: 1px solid alpha(white, 0.08); border-radius: 10px;
+}
+window.niix switch:checked { background-color: @niix_accent; }
+window.niix checkbutton check:checked, window.niix radiobutton radio:checked { background-color: @niix_accent; }
+
+/* -- Settings -> Appearance: the colour swatches */
+window.niix button.niix-swatch { background: transparent; padding: 3px; border-radius: 999px; border: 2px solid transparent; min-width: 0; min-height: 0; }
+window.niix button.niix-swatch:hover { border-color: alpha(white, 0.35); }
+window.niix button.niix-swatch.on { border-color: #ffffff; }
