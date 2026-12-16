@@ -7,7 +7,8 @@ d3dcompiler_47.dll, DLSS/FSR files) and starts the game. In niixaOS's look
 Everything lives in the Flatpak's own folders:
   ~/.var/app/org.niixa.Larp/data/larp-package   larp (copied from /app/lib/larp)
   ~/.var/app/org.niixa.Larp/data/proton         downloaded GE-Proton versions
-  ~/.var/app/org.niixa.Larp/data/larp           prefix, caches, saves, play.log
+  ~/.var/app/org.niixa.Larp/data/larp           prefix, saves, play.log
+  ~/.var/app/org.niixa.Larp/cache/larp          larp's shader, pipeline and game data caches
   ~/.var/app/org.niixa.Larp/config/larp-launcher/settings.json
 """
 import hashlib
@@ -21,6 +22,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import urllib.request
 
 import gi
@@ -46,6 +48,14 @@ WINEPREFIX = os.path.join(LARP_DATA, "pfx")             # Proton puts the prefix
 SYSTEM32 = os.path.join(WINEPREFIX, "pfx", "drive_c", "windows", "system32")
 DLSS_DIR = os.path.join(LARP_DATA, "dlss")
 PLAY_LOG = os.path.join(LARP_DATA, "play.log")
+SAVES_DIR = os.path.join(LARP_DATA, "data")                    # run.sh's LARP_DATA_DIR
+LARP_CACHE = os.path.join(GLib.get_user_cache_dir(), "larp")   # run.sh's LARP_LINUX_CACHE
+# The game on the host (the system's graphics driver): what is handed over to it
+HOST_ENV_KEYS = ("PROTONPATH", "GAMEID", "WINEPREFIX", "WINEDLLOVERRIDES", "UMU_RUNTIME_UPDATE")
+HOST_SPAWN = ["flatpak-spawn", "--host", "--watch-bus"]
+PROMPTS = [("Automatic (the device used last)", "auto"), ("Keyboard keys", "keys"),
+           ("PlayStation", "playstation"), ("Xbox", "xbox")]
+SAVES_BACKUP_MAX = 2 << 30                                     # bytes: a larger saves folder is not copied
 
 HOME = os.path.expanduser("~")
 # The real ~/.local/share (inside the Flatpak XDG_DATA_HOME is the app's own)
@@ -64,6 +74,14 @@ CONSOLES = [("Xbox Series X", "series-x"), ("Xbox Series S (6–12 GB VRAM)", "s
 FRAME_RATES = [("60", "60"), ("40", "40"), ("30 (the game's own)", "30")]
 BUDGETS = [("Default", "default"), ("4000 MB", "4000"), ("3000 MB", "3000"), ("2000 MB", "2000")]
 UPSCALERS = [("Automatic", "auto"), ("NVIDIA DLSS", "dlss"), ("AMD FSR", "fsr")]
+# How much of each side of the output the game renders before the upscaler
+# (LARP_UPSCALER_SCALE: larp and larp-amd take the mode by its name)
+UPSCALER_MODES = [("Native", "native"), ("Quality", "quality"), ("Balanced", "balanced"),
+                  ("Performance", "performance")]
+
+# BUILD.txt's first line when build-flatpak.sh compiled larp.exe from a source tree (larp-amd)
+SOURCE_BUILD = "LARP source build:"
+ANSI_COLOURS = re.compile(r"\x1b\[[0-9;]*m")
 
 DEFAULTS = {
     "game_exe": "",
@@ -72,6 +90,9 @@ DEFAULTS = {
     "frame_rate": "60",
     "stream_budget": "default",
     "upscaler": "auto",
+    "upscaler_mode": "balanced",
+    "system_driver": True,
+    "prompts": "auto",
     "borderless": True,
     "intro": False,
 }
@@ -205,25 +226,43 @@ def find_protons():
     return out
 
 
-def package_version(pkg):
+def read_build(pkg):
+    """A package's BUILD.txt, or None"""
     try:
-        with open(os.path.join(pkg, "BUILD.txt"), encoding="utf-8") as fh:
-            first = fh.readline().strip()
+        with open(os.path.join(pkg, "BUILD.txt"), encoding="utf-8", errors="replace") as fh:
+            return fh.read()
     except OSError:
         return None
+
+
+def is_source_build(build):
+    """Was this package's larp.exe compiled by build-flatpak.sh from a source tree?"""
+    return bool(build) and build.startswith(SOURCE_BUILD)
+
+
+def build_exe_sha(build):
+    """The SHA-256 of larp.exe a BUILD.txt names (lower case), or None"""
+    m = re.search(r"^larp\.exe SHA-256:\s*([0-9A-Fa-f]{64})\s*$", build or "", re.M)
+    return m.group(1).lower() if m else None
+
+
+def package_version(pkg):
+    build = read_build(pkg)
+    if build is None:
+        return None
+    first = build.split("\n", 1)[0].strip()
+    if is_source_build(build):
+        # "LARP source build: larp-amd-main (1a2b3c4d5e6f), Linux / Proton"
+        m = re.match(re.escape(SOURCE_BUILD) + r"\s*(.+?\))", first)
+        return m.group(1) if m else first
     m = re.search(r"v[\d.]+", first)
     return m.group(0) if m else first
 
 
 def package_current():
     """Is the copy in the data folder the bundled one?"""
-    def build(p):
-        try:
-            with open(os.path.join(p, "BUILD.txt"), encoding="utf-8") as fh:
-                return fh.read()
-        except OSError:
-            return None
-    return build(PKG_DIR) is not None and build(PKG_DIR) == build(BUNDLED_PKG) \
+    build = read_build(PKG_DIR)
+    return build is not None and build == read_build(BUNDLED_PKG) \
         and os.path.isfile(os.path.join(PKG_DIR, "bin", "larp.exe"))
 
 
@@ -247,6 +286,37 @@ def d3dcompiler_ready():
         return sha256_of(dll) != D3DC_OLD_SHA256
     except OSError:
         return False
+
+
+def host_argv(argv, env, cwd=None):
+    """argv as a command on the host (outside the sandbox), with the LARP_ and
+    Proton settings of env; the rest of its environment is the host's own."""
+    out = list(HOST_SPAWN)
+    if cwd:
+        out.append(f"--directory={cwd}")
+    for key in sorted(env):
+        if key.startswith("LARP_") or key in HOST_ENV_KEYS:
+            out.append(f"--env={key}={env[key]}")
+    return out + list(argv)
+
+
+def host_problem(exe):
+    """Why the game can't be started on the host, or None when it can."""
+    if exe.startswith("/run/user/") or exe.startswith("/run/flatpak/") or exe.startswith("/app/"):
+        return "the game's folder is only visible inside the sandbox"
+    if not shutil.which("flatpak-spawn"):
+        return "flatpak-spawn is not in this Flatpak runtime"
+    try:
+        probe = subprocess.run(HOST_SPAWN + ["sh", "-c", "command -v umu-run"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"the host could not be reached ({exc})"
+    if probe.returncode == 0:
+        return None
+    if "org.freedesktop.Flatpak" in probe.stderr or "ServiceUnknown" in probe.stderr \
+            or "AccessDenied" in probe.stderr:
+        return "the launcher has no permission to start programs on the host (build it again with build-flatpak.sh)"
+    return "umu-launcher is not installed on the system (install it with: sudo pacman -S umu-launcher)"
 
 
 def wine_path(path):
@@ -296,9 +366,20 @@ class Worker:
     def install_package(self):
         if package_current():
             return
-        self.status("Copying larp into your data folder…", None)
         if not os.path.isdir(BUNDLED_PKG):
             raise SetupError("larp is missing from this Flatpak (rebuild it with your larp zip).")
+        # Another larp.exe than the one before, one of them compiled from a source
+        # tree (larp-amd): what the one before cached is not for this one (larp-amd's
+        # own advice: delete the cache when larp.exe changes), and the saves are
+        # copied first. A release zip after another keeps its cache, as larp's
+        # BUILD.txt says it may.
+        before = read_build(PKG_DIR)
+        after = read_build(BUNDLED_PKG)
+        other_exe = before is not None and (is_source_build(before) or is_source_build(after)) \
+            and build_exe_sha(before) != build_exe_sha(after)
+        if other_exe:
+            self.backup_saves()
+        self.status("Copying larp into your data folder…", None)
         tmp = PKG_DIR + ".new"
         shutil.rmtree(tmp, ignore_errors=True)
         shutil.copytree(BUNDLED_PKG, tmp, symlinks=True)
@@ -308,6 +389,66 @@ class Worker:
         shutil.rmtree(PKG_DIR, ignore_errors=True)
         os.replace(tmp, PKG_DIR)
         self.log(f"larp {package_version(PKG_DIR)} copied to {PKG_DIR}")
+        if other_exe:
+            self.clear_cache()
+
+    def backup_saves(self):
+        try:
+            if not os.listdir(SAVES_DIR):
+                return
+        except OSError:
+            return                          # no saves yet
+        size = 0
+        for cur, _dirs, files in os.walk(SAVES_DIR):
+            for name in files:
+                try:
+                    size += os.lstat(os.path.join(cur, name)).st_size
+                except OSError:
+                    pass
+        if size > SAVES_BACKUP_MAX:
+            self.log(f"Your saves folder is {size >> 20} MB: not copied. Before you play, copy "
+                     f"{SAVES_DIR} somewhere yourself.")
+            return
+        base = os.path.join(LARP_DATA, "saves-backup-" + time.strftime("%Y%m%d-%H%M%S"))
+        dest, n = base, 1
+        while os.path.lexists(dest):        # (an earlier backup of the same second is never touched)
+            n += 1
+            dest = f"{base}-{n}"
+        self.status("Backing up your saves…", None)
+        try:
+            if shutil.disk_usage(LARP_DATA).free < size + (64 << 20):
+                raise OSError("not enough free space")
+            shutil.copytree(SAVES_DIR, dest, symlinks=True)
+        except OSError as exc:
+            shutil.rmtree(dest, ignore_errors=True)
+            raise SetupError(f"Your saves could not be backed up before the change to another "
+                             f"larp ({exc}). Copy {SAVES_DIR} somewhere yourself, or free some "
+                             f"space, then set up again.") from exc
+        self.log(f"Another larp.exe than before: your saves were copied to {dest}")
+
+    def clear_cache(self):
+        """Empties larp's cache folder (translated shaders, pipelines, unpacked game
+        data). Saves and settings are in the data folder and stay."""
+        try:
+            entries = list(os.scandir(LARP_CACHE))
+        except OSError:
+            return
+        if not entries:
+            return
+        self.status("Clearing the cache of the larp before this one…", None)
+        failed = 0
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    shutil.rmtree(entry.path)
+                else:
+                    os.remove(entry.path)
+            except OSError as exc:
+                failed += 1
+                self.log(f"could not remove {entry.path}: {exc}")
+        self.log(f"Another larp.exe than before: its cache in {LARP_CACHE} was cleared"
+                 + (f" ({failed} entries could not be removed)." if failed else ".")
+                 + " The first start builds the shaders again, which takes a while.")
 
     def download_ge_proton(self):
         self.status("Looking up the newest GE-Proton…", None)
@@ -569,15 +710,29 @@ class Window(Gtk.ApplicationWindow):
                 dropdown(FRAME_RATES, self.settings["frame_rate"], lambda v: self.set_opt("frame_rate", v)))
         add_row(opts, None, "Upscaler", "Automatic picks DLSS on NVIDIA, FSR on AMD. Change it live with F10.",
                 dropdown(UPSCALERS, self.settings["upscaler"], lambda v: self.set_opt("upscaler", v)))
+        add_row(opts, None, "Upscaler quality",
+                "How sharp the picture is: Native renders every pixel, Performance half of each "
+                "side. Lower it if the game runs slowly.",
+                dropdown(UPSCALER_MODES, self.settings["upscaler_mode"],
+                         lambda v: self.set_opt("upscaler_mode", v)))
         add_row(opts, None, "Streaming budget",
                 "Lower it if the VRAM row in the F9 panel is full; textures get less detailed.",
                 dropdown(BUDGETS, self.settings["stream_budget"], lambda v: self.set_opt("stream_budget", v)))
+        add_row(opts, None, "Button prompts",
+                "The symbols the game shows. Automatic follows the device you used last: keyboard keys "
+                "(the ones bound in F10 → Controls) or controller buttons.",
+                dropdown(PROMPTS, self.settings["prompts"], lambda v: self.set_opt("prompts", v)))
         sw_border = Gtk.Switch(active=self.settings["borderless"])
         sw_border.connect("notify::active", lambda s, _p: self.set_opt("borderless", s.get_active()))
         add_row(opts, None, "Borderless fullscreen", "Alt+Enter switches in the game.", sw_border)
         sw_intro = Gtk.Switch(active=self.settings["intro"])
         sw_intro.connect("notify::active", lambda s, _p: self.set_opt("intro", s.get_active()))
         add_row(opts, None, "Play the intro videos", None, sw_intro)
+        sw_host = Gtk.Switch(active=self.settings["system_driver"])
+        sw_host.connect("notify::active", lambda s, _p: self.set_opt("system_driver", s.get_active()))
+        add_row(opts, None, "Use the system's graphics driver",
+                "Starts the game outside the sandbox, with your system's Mesa instead of Flatpak's "
+                "older one. Needs umu-launcher on the system.", sw_host)
         page.append(opts)
 
         note = Gtk.Label(xalign=0, wrap=True, margin_top=6, margin_start=6, margin_end=6,
@@ -863,6 +1018,7 @@ class Window(Gtk.ApplicationWindow):
 
     # -- the log
     def append_log(self, text):
+        text = ANSI_COLOURS.sub("", text)
         buf = self.log_view.get_buffer()
         buf.insert(buf.get_end_iter(), text + "\n")
         if buf.get_line_count() > 4000:
@@ -875,6 +1031,8 @@ class Window(Gtk.ApplicationWindow):
     def tail_log(self):
         try:
             with open(PLAY_LOG, "rb") as fh:
+                if os.fstat(fh.fileno()).st_size < self.log_pos:
+                    self.log_pos = 0        # written anew since the last look
                 fh.seek(self.log_pos)
                 data = fh.read()
                 self.log_pos = fh.tell()
@@ -899,9 +1057,11 @@ class Window(Gtk.ApplicationWindow):
             "PROTONPATH": proton,
             "GAMEID": "umu-default",
             "LARP_LINUX_CONFIG": "/dev/null",
+            "LARP_LINUX_CACHE": LARP_CACHE,
             "LARP_LINUX_GPU": self.gpu if self.gpu != "unknown" else "auto",
             "LARP_FRAME_RATE": s["frame_rate"],
-            "LARP_PROMPTS": "auto",
+            "LARP_UPSCALER_SCALE": s["upscaler_mode"],
+            "LARP_PROMPTS": s["prompts"] if s["prompts"] in dict((v, k) for k, v in PROMPTS) else "auto",
             "WINEDLLOVERRIDES": "d3dcompiler_47=n;dxgi=n,b",
         })
         if s["borderless"]:
@@ -925,7 +1085,25 @@ class Window(Gtk.ApplicationWindow):
             argv += ["--"] + larp_args
 
         self.expander.set_expanded(True)
-        self.append_log("$ " + " ".join(argv))
+        self.game_on_host = False
+        if s["system_driver"]:
+            problem = host_problem(exe)
+            if problem:
+                self.show_error("The system's graphics driver can't be used",
+                                f"{problem[0].upper()}{problem[1:]}.\n\nFlatpak's own graphics driver is older "
+                                "and can hang the graphics card in this game. To play with it all the same, "
+                                "switch off \"Use the system's graphics driver\" in the options.")
+                self.append_log(f"[not started: {problem}]")
+                return
+            # On the host the folders are not the sandbox's: name them (the prefix too)
+            env.update({"LARP_LINUX_DATA": LARP_DATA, "LARP_LINUX_CACHE": LARP_CACHE, "WINEPREFIX": WINEPREFIX})
+            self.append_log("[on the host, with the system's graphics driver]")
+            self.append_log("$ " + " ".join(argv))
+            argv = host_argv(argv, env, PKG_DIR)
+            self.game_on_host = True
+        else:
+            self.append_log("[in the sandbox, with Flatpak's graphics driver]")
+            self.append_log("$ " + " ".join(argv))
         try:
             self.game_proc = subprocess.Popen(argv, env=env, cwd=PKG_DIR, stdout=subprocess.PIPE,
                                               stderr=subprocess.STDOUT, text=True, errors="replace",
@@ -966,8 +1144,15 @@ class Window(Gtk.ApplicationWindow):
         if proton:
             env = dict(os.environ, GAMEID="umu-default", PROTONPATH=proton, WINEPREFIX=WINEPREFIX,
                        UMU_RUNTIME_UPDATE="0")
-            subprocess.Popen(["umu-run", "wineboot", "-k"], env=env,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            argv = ["umu-run", "wineboot", "-k"]
+            if getattr(self, "game_on_host", False):
+                # (the host's wineserver is not reachable from the sandbox)
+                argv = host_argv(argv, {k: env[k] for k in HOST_ENV_KEYS if k in env})
+            try:
+                subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
 
     # -- other
     def show_error(self, title, text):
